@@ -103,7 +103,7 @@ class OpportunityDetailScreen(ModalScreen):
             with VerticalScroll(id="opp-scroll"):
                 yield Static(self._build_content(), id="opp-detail-content")
             with Horizontal(id="opp-buttons"):
-                if self.opp.get('polymarket_id'):
+                if self.opp.get('slug'):
                     yield Button("Copy URL [C]", id="copy-url-btn", variant="success")
                 yield Button("Close [ESC]", id="close-btn", variant="primary")
 
@@ -141,10 +141,10 @@ class OpportunityDetailScreen(ModalScreen):
             f"  On $1000:     [bold green]${profit*1000:.2f}[/]",
         ]
 
-        if o.get('polymarket_id'):
+        if o.get('slug'):
             lines.append("")
             lines.append("[bold yellow]════ LINK ════[/]")
-            url = f"https://polymarket.com/event/{o.get('polymarket_id')}"
+            url = f"https://polymarket.com/event/{o.get('slug')}"
             lines.append(f"  [cyan]{url}[/]")
             lines.append("  [dim italic]Press C to copy[/]")
 
@@ -157,7 +157,7 @@ class OpportunityDetailScreen(ModalScreen):
         return "\n".join(lines)
 
     def _get_url(self) -> str:
-        return f"https://polymarket.com/event/{self.opp.get('polymarket_id', '')}"
+        return f"https://polymarket.com/event/{self.opp.get('slug', '')}"
 
     def _copy_to_clipboard(self, text: str) -> bool:
         """Copy text to clipboard using available clipboard tool."""
@@ -183,7 +183,7 @@ class OpportunityDetailScreen(ModalScreen):
         return False
 
     def action_copy_url(self):
-        if self.opp.get('polymarket_id'):
+        if self.opp.get('slug'):
             url = self._get_url()
             if self._copy_to_clipboard(url):
                 self.notify("URL copied to clipboard!", severity="information")
@@ -335,7 +335,9 @@ class PolymarketDashboard(App):
             result = await session.execute(text("""
                 SELECT o.id, o.detected_at, o.opportunity_type, o.condition_id,
                        o.sum_price, o.profit_per_dollar, o.direction,
-                       m.question, m.polymarket_id, m.description,
+                       m.question,
+                       COALESCE(m.raw_json->'events'->0->>'slug', m.raw_json->>'slug') as event_slug,
+                       m.description,
                        c.outcome_description,
                        p.yes_price, p.no_price
                 FROM opportunities o
@@ -364,7 +366,7 @@ class PolymarketDashboard(App):
                 'profit_per_dollar': row[5],
                 'direction': row[6],
                 'question': row[7],
-                'polymarket_id': row[8],
+                'slug': row[8],  # URL slug from raw_json
                 'description': row[9],
                 'outcome': row[10],
                 'yes_price': row[11],
