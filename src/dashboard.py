@@ -105,27 +105,51 @@ class OpportunityDetailScreen(ModalScreen):
 
     def _build_content(self) -> str:
         o = self.opp
+        yes_p = float(o.get('yes_price') or 0)
+        no_p = float(o.get('no_price') or 0)
+        profit = float(o.get('profit_per_dollar') or 0)
+        direction = o.get('direction', 'N/A')
+
         lines = [
-            "[bold cyan]═══════════════════════════════════════[/]",
-            "[bold cyan]         OPPORTUNITY DETAILS           [/]",
-            "[bold cyan]═══════════════════════════════════════[/]",
+            "[bold cyan]═══════════════════════════════════════════════════[/]",
+            "[bold cyan]              ARBITRAGE OPPORTUNITY                [/]",
+            "[bold cyan]═══════════════════════════════════════════════════[/]",
             "",
             f"[bold]Type:[/]        {o.get('opportunity_type', 'N/A')}",
-            f"[bold]Direction:[/]   [{'green' if o.get('direction') == 'LONG' else 'red'}]{o.get('direction', 'N/A')}[/]",
+            f"[bold]Direction:[/]   [bold {'green' if direction == 'LONG' else 'red'}]{direction}[/]",
             f"[bold]Detected:[/]    {o.get('detected_at', 'N/A')}",
             "",
-            "[bold cyan]── Pricing ──[/]",
-            f"[bold]Sum Price:[/]   ${float(o.get('sum_price') or 0):.4f}",
-            f"[bold]Profit/USD:[/]  [green]${float(o.get('profit_per_dollar') or 0):.4f}[/]",
-            "",
-            "[bold cyan]── Market ──[/]",
+            "[bold yellow]════ MARKET ════[/]",
             f"[bold]Question:[/]",
-            f"  {(o.get('question') or 'N/A')[:70]}",
+            f"  [white]{(o.get('question') or 'N/A')}[/]",
+            "",
+            f"[bold]Betting on:[/]",
+            f"  [cyan]{(o.get('outcome') or 'N/A')}[/]",
+            "",
+            "[bold yellow]════ PRICES ════[/]",
+            f"  YES price:    [green]${yes_p:.4f}[/]",
+            f"  NO price:     [red]${no_p:.4f}[/]",
+            f"  Sum:          [{'red' if yes_p + no_p > 1 else 'green'}]${yes_p + no_p:.4f}[/]",
+            "",
+            "[bold yellow]════ PROFIT ════[/]",
+            f"  Profit/USD:   [bold green]${profit:.4f}[/]  ({profit*100:.2f}%)",
+            f"  On $100:      [bold green]${profit*100:.2f}[/]",
+            f"  On $1000:     [bold green]${profit*1000:.2f}[/]",
         ]
+
         if o.get('polymarket_id'):
             lines.append("")
-            lines.append(f"[bold]Polymarket URL:[/]")
-            lines.append(f"  https://polymarket.com/event/{o.get('polymarket_id')}")
+            lines.append("[bold yellow]════ LINK ════[/]")
+            # Use plain URL to avoid Rich markup escaping issues
+            url = f"https://polymarket.com/event/{o.get('polymarket_id')}"
+            lines.append(f"  [cyan]{url}[/]")
+
+        if o.get('description'):
+            lines.append("")
+            lines.append("[bold yellow]════ DESCRIPTION ════[/]")
+            desc = (o.get('description') or '')[:200]
+            lines.append(f"  [dim]{desc}[/]")
+
         return "\n".join(lines)
 
     def on_button_pressed(self, event: Button.Pressed):
@@ -264,11 +288,21 @@ class PolymarketDashboard(App):
 
     async def _refresh_opportunities(self):
         async with async_session_factory() as session:
+            # Join through conditions to get market info for single_condition opportunities
             result = await session.execute(text("""
-                SELECT o.id, o.detected_at, o.opportunity_type, o.condition_id, o.market_id,
-                       o.sum_price, o.profit_per_dollar, o.direction, m.question, m.polymarket_id
+                SELECT o.id, o.detected_at, o.opportunity_type, o.condition_id,
+                       o.sum_price, o.profit_per_dollar, o.direction,
+                       m.question, m.polymarket_id, m.description,
+                       c.outcome_description,
+                       p.yes_price, p.no_price
                 FROM opportunities o
-                LEFT JOIN markets m ON o.market_id = m.id
+                LEFT JOIN conditions c ON o.condition_id = c.id
+                LEFT JOIN markets m ON COALESCE(o.market_id, c.market_id) = m.id
+                LEFT JOIN LATERAL (
+                    SELECT yes_price, no_price FROM prices
+                    WHERE condition_id = o.condition_id
+                    ORDER BY time DESC LIMIT 1
+                ) p ON true
                 ORDER BY o.detected_at DESC LIMIT 20
             """))
             rows = result.fetchall()
@@ -283,12 +317,15 @@ class PolymarketDashboard(App):
                 'detected_at': row[1],
                 'opportunity_type': row[2],
                 'condition_id': str(row[3]) if row[3] else None,
-                'market_id': str(row[4]) if row[4] else None,
-                'sum_price': row[5],
-                'profit_per_dollar': row[6],
-                'direction': row[7],
-                'question': row[8],
-                'polymarket_id': row[9],
+                'sum_price': row[4],
+                'profit_per_dollar': row[5],
+                'direction': row[6],
+                'question': row[7],
+                'polymarket_id': row[8],
+                'description': row[9],
+                'outcome': row[10],
+                'yes_price': row[11],
+                'no_price': row[12],
             }
             self._opportunities.append(opp)
 
