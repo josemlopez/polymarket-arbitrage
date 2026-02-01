@@ -121,7 +121,9 @@ class OpportunityDetailScreen(ModalScreen):
             "",
             f"[bold]Type:[/]        {o.get('opportunity_type', 'N/A')}",
             f"[bold]Direction:[/]   [bold {'green' if direction == 'LONG' else 'red'}]{direction}[/]",
-            f"[bold]Detected:[/]    {o.get('detected_at', 'N/A')}",
+            f"[bold]First Seen:[/]  {o.get('first_seen', 'N/A')}",
+            f"[bold]Last Update:[/] {o.get('detected_at', 'N/A')}",
+            f"[bold]Detections:[/]  {o.get('detection_count', 0)} times",
             "",
             "[bold yellow]════ MARKET ════[/]",
             f"[bold]Question:[/]",
@@ -332,23 +334,42 @@ class PolymarketDashboard(App):
     async def _refresh_opportunities(self):
         async with async_session_factory() as session:
             # Join through conditions to get market info for single_condition opportunities
+            # Deduplicate: only show latest opportunity per condition, with stats
             result = await session.execute(text("""
+                WITH opp_stats AS (
+                    SELECT condition_id,
+                           COUNT(*) as detection_count,
+                           MIN(detected_at) as first_seen,
+                           MAX(detected_at) as last_seen
+                    FROM opportunities
+                    GROUP BY condition_id
+                ),
+                latest_opps AS (
+                    SELECT DISTINCT ON (condition_id)
+                           id, detected_at, opportunity_type, condition_id, market_id,
+                           sum_price, profit_per_dollar, direction
+                    FROM opportunities
+                    ORDER BY condition_id, detected_at DESC
+                )
                 SELECT o.id, o.detected_at, o.opportunity_type, o.condition_id,
                        o.sum_price, o.profit_per_dollar, o.direction,
                        m.question,
                        COALESCE(m.raw_json->'events'->0->>'slug', m.raw_json->>'slug') as event_slug,
                        m.description,
                        c.outcome_description,
-                       p.yes_price, p.no_price
-                FROM opportunities o
+                       p.yes_price, p.no_price,
+                       s.detection_count, s.first_seen
+                FROM latest_opps o
                 LEFT JOIN conditions c ON o.condition_id = c.id
                 LEFT JOIN markets m ON COALESCE(o.market_id, c.market_id) = m.id
+                LEFT JOIN opp_stats s ON o.condition_id = s.condition_id
                 LEFT JOIN LATERAL (
                     SELECT yes_price, no_price FROM prices
                     WHERE condition_id = o.condition_id
                     ORDER BY time DESC LIMIT 1
                 ) p ON true
-                ORDER BY o.detected_at DESC LIMIT 20
+                ORDER BY o.profit_per_dollar DESC NULLS LAST
+                LIMIT 20
             """))
             rows = result.fetchall()
 
@@ -366,11 +387,13 @@ class PolymarketDashboard(App):
                 'profit_per_dollar': row[5],
                 'direction': row[6],
                 'question': row[7],
-                'slug': row[8],  # URL slug from raw_json
+                'slug': row[8],  # Event slug from raw_json->events[0]->slug
                 'description': row[9],
                 'outcome': row[10],
                 'yes_price': row[11],
                 'no_price': row[12],
+                'detection_count': row[13],
+                'first_seen': row[14],
             }
             self._opportunities.append(opp)
 
