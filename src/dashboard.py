@@ -7,7 +7,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from textual.app import App, ComposeResult
-from textual.containers import Container, Horizontal, Vertical
+from textual.containers import Container, Horizontal, Vertical, VerticalScroll
 from textual.widgets import Header, Footer, Static, DataTable, Label, Button, RichLog
 from textual.binding import Binding
 from textual.screen import ModalScreen
@@ -92,7 +92,7 @@ class LogViewerScreen(ModalScreen):
 
 
 class OpportunityDetailScreen(ModalScreen):
-    BINDINGS = [Binding("escape", "dismiss", "Close"), Binding("q", "dismiss", "Close")]
+    BINDINGS = [Binding("escape", "dismiss", "Close"), Binding("q", "dismiss", "Close"), Binding("c", "copy_url", "Copy URL")]
 
     def __init__(self, opp: dict):
         super().__init__()
@@ -100,8 +100,12 @@ class OpportunityDetailScreen(ModalScreen):
 
     def compose(self) -> ComposeResult:
         with Container(id="opp-detail-container"):
-            yield Static(self._build_content(), id="opp-detail-content")
-            yield Button("Close [ESC]", id="close-btn", variant="primary")
+            with VerticalScroll(id="opp-scroll"):
+                yield Static(self._build_content(), id="opp-detail-content")
+            with Horizontal(id="opp-buttons"):
+                if self.opp.get('polymarket_id'):
+                    yield Button("Copy URL [C]", id="copy-url-btn", variant="success")
+                yield Button("Close [ESC]", id="close-btn", variant="primary")
 
     def _build_content(self) -> str:
         o = self.opp
@@ -140,9 +144,8 @@ class OpportunityDetailScreen(ModalScreen):
         if o.get('polymarket_id'):
             lines.append("")
             lines.append("[bold yellow]════ LINK ════[/]")
-            # Use plain URL to avoid Rich markup escaping issues
-            url = f"https://polymarket.com/event/{o.get('polymarket_id')}"
-            lines.append(f"  [cyan]{url}[/]")
+            lines.append(f"  [dim]polymarket.com/event/[/][cyan]{o.get('polymarket_id')[:16]}...[/]")
+            lines.append("  [dim italic]Press C or click 'Copy URL' to copy full link[/]")
 
         if o.get('description'):
             lines.append("")
@@ -152,8 +155,32 @@ class OpportunityDetailScreen(ModalScreen):
 
         return "\n".join(lines)
 
+    def _get_url(self) -> str:
+        return f"https://polymarket.com/event/{self.opp.get('polymarket_id', '')}"
+
+    def _copy_to_clipboard(self, text: str) -> bool:
+        """Copy text to clipboard using xclip or xsel."""
+        for cmd in [["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"]]:
+            try:
+                subprocess.run(cmd, input=text.encode(), check=True)
+                return True
+            except (subprocess.CalledProcessError, FileNotFoundError):
+                continue
+        return False
+
+    def action_copy_url(self):
+        if self.opp.get('polymarket_id'):
+            url = self._get_url()
+            if self._copy_to_clipboard(url):
+                self.notify("URL copied to clipboard!", severity="information")
+            else:
+                self.notify("Install xclip: sudo apt install xclip", severity="warning")
+
     def on_button_pressed(self, event: Button.Pressed):
-        self.dismiss()
+        if event.button.id == "copy-url-btn":
+            self.action_copy_url()
+        else:
+            self.dismiss()
 
 
 class PolymarketDashboard(App):
@@ -171,9 +198,11 @@ class PolymarketDashboard(App):
     #log-content { height: 1fr; border: solid $secondary; margin-bottom: 1; }
     #log-buttons { height: 3; align: center middle; }
     #log-buttons Button { margin: 0 1; }
-    #opp-detail-container { width: 80; height: auto; max-height: 80%; background: $surface; border: thick $primary; padding: 2; }
-    #opp-detail-content { height: auto; margin-bottom: 1; }
-    #close-btn { dock: bottom; width: 100%; }
+    #opp-detail-container { width: 80; height: 80%; background: $surface; border: thick $primary; padding: 2; }
+    #opp-scroll { height: 1fr; margin-bottom: 1; }
+    #opp-detail-content { height: auto; }
+    #opp-buttons { height: 3; align: center middle; }
+    #opp-buttons Button { margin: 0 1; }
     """
 
     BINDINGS = [
