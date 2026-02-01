@@ -144,8 +144,9 @@ class OpportunityDetailScreen(ModalScreen):
         if o.get('polymarket_id'):
             lines.append("")
             lines.append("[bold yellow]════ LINK ════[/]")
-            lines.append(f"  [dim]polymarket.com/event/[/][cyan]{o.get('polymarket_id')[:16]}...[/]")
-            lines.append("  [dim italic]Press C or click 'Copy URL' to copy full link[/]")
+            url = f"https://polymarket.com/event/{o.get('polymarket_id')}"
+            lines.append(f"  [cyan]{url}[/]")
+            lines.append("  [dim italic]Press C to copy[/]")
 
         if o.get('description'):
             lines.append("")
@@ -159,12 +160,25 @@ class OpportunityDetailScreen(ModalScreen):
         return f"https://polymarket.com/event/{self.opp.get('polymarket_id', '')}"
 
     def _copy_to_clipboard(self, text: str) -> bool:
-        """Copy text to clipboard using xclip or xsel."""
-        for cmd in [["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"]]:
+        """Copy text to clipboard using available clipboard tool."""
+        import os
+        # Try multiple clipboard tools in order of preference
+        clipboard_cmds = [
+            ["wl-copy"],  # Wayland
+            ["xclip", "-selection", "clipboard"],  # X11 xclip
+            ["xsel", "--clipboard", "--input"],  # X11 xsel
+        ]
+        for cmd in clipboard_cmds:
             try:
-                subprocess.run(cmd, input=text.encode(), check=True)
-                return True
-            except (subprocess.CalledProcessError, FileNotFoundError):
+                env = os.environ.copy()
+                # Ensure DISPLAY is set for X11 tools
+                if "DISPLAY" not in env:
+                    env["DISPLAY"] = ":0"
+                result = subprocess.run(cmd, input=text.encode(), env=env,
+                                       capture_output=True, timeout=5)
+                if result.returncode == 0:
+                    return True
+            except (subprocess.SubprocessError, FileNotFoundError, OSError):
                 continue
         return False
 
@@ -174,7 +188,7 @@ class OpportunityDetailScreen(ModalScreen):
             if self._copy_to_clipboard(url):
                 self.notify("URL copied to clipboard!", severity="information")
             else:
-                self.notify("Install xclip: sudo apt install xclip", severity="warning")
+                self.notify("Copy failed - select URL manually", severity="warning")
 
     def on_button_pressed(self, event: Button.Pressed):
         if event.button.id == "copy-url-btn":
