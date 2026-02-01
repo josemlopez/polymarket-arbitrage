@@ -82,16 +82,31 @@ def _compute_metrics(orderbook: dict) -> tuple[Optional[Decimal], Optional[Decim
     return best_bid, best_ask, liquidity_1, liquidity_5
 
 
-async def _load_active_conditions(limit: int = 100) -> list[tuple]:
-    stmt = (
-        select(Condition.id, Condition.token_id_yes, Condition.token_id_no)
-        .join(Market, Market.id == Condition.market_id)
-        .where(Market.is_active.is_(True))
-        .limit(limit)
-    )
+async def _load_active_conditions() -> list[tuple]:
+    """Load conditions prioritizing those with detected opportunities."""
     async with async_session_factory() as session:
-        result = await session.execute(stmt)
-        return list(result.all())
+        # First: conditions with opportunities (most important)
+        from src.db.models import Opportunity
+        opp_stmt = (
+            select(Condition.id, Condition.token_id_yes, Condition.token_id_no)
+            .join(Opportunity, Opportunity.condition_id == Condition.id)
+            .distinct()
+        )
+        opp_result = await session.execute(opp_stmt)
+        opp_conditions = list(opp_result.all())
+
+        # Second: other active conditions (sample)
+        other_stmt = (
+            select(Condition.id, Condition.token_id_yes, Condition.token_id_no)
+            .join(Market, Market.id == Condition.market_id)
+            .where(Market.is_active.is_(True))
+            .where(Condition.id.notin_([c[0] for c in opp_conditions]) if opp_conditions else True)
+            .limit(200)
+        )
+        other_result = await session.execute(other_stmt)
+        other_conditions = list(other_result.all())
+
+        return opp_conditions + other_conditions
 
 
 async def _snapshot_token(
@@ -125,7 +140,7 @@ async def sync_orderbooks(interval_seconds: int = 10) -> None:
         loop = asyncio.get_running_loop()
         started = loop.time()
         try:
-            conditions = await _load_active_conditions(limit=100)
+            conditions = await _load_active_conditions()
             if not conditions:
                 logger.info("No active conditions found.")
         except Exception:
