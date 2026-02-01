@@ -136,10 +136,10 @@ class PolymarketDashboard(App):
     CSS = """
     Screen { background: $surface; }
     #main-container { layout: grid; grid-size: 2 2; grid-gutter: 1; padding: 1; }
-    #status-panel, #stats-panel, #opp-panel, #pnl-panel { height: 100%; border: solid $primary; padding: 1; }
-    #stats-panel { border-color: $success; }
-    #opp-panel { border-color: $warning; }
-    #pnl-panel { border-color: $accent; }
+    #status-panel { height: 100%; border: solid $primary; padding: 1; }
+    #stats-panel { height: 100%; border: solid $success; padding: 1; }
+    #opp-panel { height: 100%; border: solid $warning; padding: 1; }
+    #pnl-panel { height: 100%; border: solid $accent; padding: 1; }
     .panel-title { text-align: center; text-style: bold; margin-bottom: 1; }
     DataTable { height: 1fr; }
     #log-container { width: 100; height: 90%; background: $surface; border: thick $primary; padding: 1; }
