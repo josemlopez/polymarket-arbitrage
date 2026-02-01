@@ -56,5 +56,6 @@ Thumbs.db
 
 # Project specific
 *.log
+*.pid
 /data/
 /logs/
