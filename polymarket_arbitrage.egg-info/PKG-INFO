@@ -1,0 +1,17 @@
+Metadata-Version: 2.4
+Name: polymarket-arbitrage
+Version: 0.1.0
+Summary: Polymarket arbitrage detection and paper trading system
+Requires-Python: >=3.10
+Requires-Dist: sqlalchemy[asyncio]>=2.0
+Requires-Dist: asyncpg>=0.29
+Requires-Dist: httpx>=0.26
+Requires-Dist: websockets>=12.0
+Requires-Dist: py-clob-client>=0.1
+Requires-Dist: python-dotenv>=1.0
+Requires-Dist: pydantic>=2.0
+Requires-Dist: pydantic-settings>=2.0
+Requires-Dist: aiohttp>=3.9
+Provides-Extra: dev
+Requires-Dist: pytest>=7.0; extra == "dev"
+Requires-Dist: pytest-asyncio>=0.23; extra == "dev"
