@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
 
 from sqlalchemy import select, text
+from datetime import timedelta
 
 from src.arbitrage.market_rebalancing import (
     ConditionPrice,
@@ -24,6 +25,11 @@ logger = get_logger(__name__)
 class ArbitrageScanner:
     """Orchestrates arbitrage detectors and persists opportunities."""
 
+    # Only save new opportunity if none exists in last N minutes
+    DEDUP_WINDOW_MINUTES = 10
+    # Or if profit changed by more than this amount
+    PROFIT_CHANGE_THRESHOLD = 0.005  # 0.5%
+
     def __init__(
         self,
         single_detector: Optional[SingleConditionDetector] = None,
@@ -31,6 +37,36 @@ class ArbitrageScanner:
     ):
         self.single_detector = single_detector or SingleConditionDetector()
         self.rebalancing_detector = rebalancing_detector or MarketRebalancingDetector()
+        # In-memory cache of recent opportunities: {key: (timestamp, profit)}
+        self._recent_opps: Dict[str, Tuple[datetime, float]] = {}
+
+    def _should_save_opportunity(self, key: str, profit: float, now: datetime) -> bool:
+        """Check if opportunity should be saved (not a duplicate)."""
+        if key not in self._recent_opps:
+            return True
+
+        last_time, last_profit = self._recent_opps[key]
+        time_diff = now - last_time
+
+        # Save if enough time has passed
+        if time_diff > timedelta(minutes=self.DEDUP_WINDOW_MINUTES):
+            return True
+
+        # Save if profit changed significantly
+        if abs(profit - last_profit) > self.PROFIT_CHANGE_THRESHOLD:
+            return True
+
+        return False
+
+    def _record_opportunity(self, key: str, profit: float, now: datetime) -> None:
+        """Record that we saved an opportunity."""
+        self._recent_opps[key] = (now, profit)
+
+        # Clean old entries (older than 2x window)
+        cutoff = now - timedelta(minutes=self.DEDUP_WINDOW_MINUTES * 2)
+        self._recent_opps = {
+            k: v for k, v in self._recent_opps.items() if v[0] > cutoff
+        }
 
     async def _fetch_latest_prices(
         self,
@@ -94,6 +130,12 @@ class ArbitrageScanner:
                 if opportunity is None:
                     continue
 
+                # Deduplicate: only save if new or profit changed
+                key = f"single:{condition_id}"
+                if not self._should_save_opportunity(key, opportunity.profit_per_dollar, detected_at):
+                    continue
+
+                self._record_opportunity(key, opportunity.profit_per_dollar, detected_at)
                 opportunities.append(
                     Opportunity(
                         detected_at=detected_at,
@@ -135,6 +177,12 @@ class ArbitrageScanner:
                 if opportunity is None:
                     continue
 
+                # Deduplicate: only save if new or profit changed
+                key = f"rebalance:{market_id}"
+                if not self._should_save_opportunity(key, opportunity.profit_per_dollar, detected_at):
+                    continue
+
+                self._record_opportunity(key, opportunity.profit_per_dollar, detected_at)
                 opportunities.append(
                     Opportunity(
                         detected_at=detected_at,
@@ -156,7 +204,10 @@ class ArbitrageScanner:
                     logger.exception("Failed to save opportunities")
                     await session.rollback()
 
-        logger.info("Found %s opportunities", len(opportunities))
+        if opportunities:
+            logger.info("Saved %s new opportunities", len(opportunities))
+        else:
+            logger.debug("No new opportunities (all duplicates or none found)")
         return opportunities
 
     async def run(self, interval_seconds: int = 5) -> None:
